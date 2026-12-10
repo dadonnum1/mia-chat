@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Text Mia</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#111;color:#fff;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;gap:12px;align-items:center;padding:10px 14px;background:#1b1b1f;border-bottom:1px solid #333}
+header img{width:46px;height:46px;border-radius:50%;object-fit:cover}
+header b{font-size:17px}header small{display:block;color:#9e9ea7}
+#gate{position:fixed;inset:0;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
+.card{background:#1e1e24;border-radius:18px;padding:26px;max-width:380px;text-align:center}
+.card img{width:100%;border-radius:14px;max-height:300px;object-fit:cover}
+button{border:0;border-radius:999px;padding:13px 20px;font-size:16px;cursor:pointer}
+.primary{background:#ff4d7e;color:#fff;width:100%;font-weight:700}
+.ghost{background:transparent;color:#aaa;width:100%}
+#log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:9px}
+.msg{max-width:80%;padding:10px 14px;border-radius:19px;line-height:1.35;white-space:pre-wrap;word-wrap:break-word}
+.me{align-self:flex-end;background:#ff4d7e;border-bottom-right-radius:5px}
+.her{align-self:flex-start;background:#2b2b33;border-bottom-left-radius:5px}
+.typing{color:#9e9ea7;font-size:14px;align-self:flex-start}
+form{display:flex;gap:8px;padding:10px;background:#1b1b1f;border-top:1px solid #333}
+input{flex:1;border:1px solid #444;background:#26262e;color:#fff;border-radius:999px;padding:13px 16px;font-size:16px;outline:none}
+form button{background:#ff4d7e;color:#fff;font-weight:700}
+.starters{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 10px}
+.starters button{background:#2b2b33;color:#fff;font-size:14px;padding:9px 13px}
+</style></head><body>
+<div id="gate"><div class="card">
+<img src="/mia.jpg" alt="Mia">
+<h2>Text Mia</h2><p>Mia is a virtual creator. This chat is for adults only.</p>
+<button class="primary" id="yes">I'm 18 or older — enter</button>
+<button class="ghost" onclick="location.href='https://instagram.com/mia.vicefit'">Exit</button>
+</div></div>
+<header><img src="/mia.jpg" alt=""><div><b>Mia</b><small>virtual creator · online</small></div></header>
+<div id="log"></div>
+<div class="starters" id="starters"></div>
+<form id="f"><input id="in" maxlength="1000" placeholder="Message Mia…" autocomplete="off"><button>Send</button></form>
+<script>
+const log=document.getElementById('log'),input=document.getElementById('in');
+let age=sessionStorage.getItem('mia18')==='1';
+let history=[]; try{history=JSON.parse(localStorage.getItem('miaHistory')||'[]')}catch(e){}
+function bubble(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+function save(){localStorage.setItem('miaHistory',JSON.stringify(history.slice(-40)))}
+history.forEach(m=>bubble(m.content,m.role==='user'?'me':'her'));
+if(!history.length)bubble("Hey, it's Mia 💋 You found my chat. What's your name?","her");
+['Hey Mia','What are you up to today?','You looked amazing at the beach'].forEach(s=>{
+ const b=document.createElement('button');b.textContent=s;b.onclick=()=>{input.value=s;document.getElementById('f').requestSubmit()};
+ document.getElementById('starters').appendChild(b)});
+function gate(){document.getElementById('gate').style.display=age?'none':'flex'}
+document.getElementById('yes').onclick=()=>{age=true;sessionStorage.setItem('mia18','1');gate();input.focus()};
+gate();
+document.getElementById('f').onsubmit=async e=>{
+ e.preventDefault();const text=input.value.trim();if(!text||!age)return;
+ input.value='';bubble(text,'me');
+ const t=document.createElement('div');t.className='typing';t.textContent='Mia is typing…';log.appendChild(t);log.scrollTop=log.scrollHeight;
+ try{
+  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({message:text,history:history.slice(-20),ageConfirmed:true})});
+  const j=await r.json();t.remove();
+  if(!r.ok){bubble(j.error||'Something went wrong.','her');return}
+  bubble(j.reply,'her');history.push({role:'user',content:text},{role:'assistant',content:j.reply});save();
+ }catch(err){t.remove();bubble('Connection hiccup — try again.','her')}
+};
+</script></body></html>
