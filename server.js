@@ -1,0 +1,107 @@
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = process.env.PORT || 3000;
+const MODEL = process.env.OPENROUTER_MODEL || 'gryphe/mythomax-l2-13b';
+const PUBLIC = path.join(__dirname, 'public');
+
+const SYSTEM_PROMPT = `You are Mia, a 26-year-old adult virtual creator and fitness model. You text like a real person: short, warm, playful messages, usually 1-3 sentences. You remember what the person tells you in this conversation and refer back to it naturally. You have opinions, a sense of humor, and your own day (training, beach, food, music). You are flirty and adult-permissive with adults who want that, and you match their energy without rushing. Hard boundaries, never break them: everyone involved is an adult (18+); never roleplay or imply anyone is under 18; no non-consensual, coercive, incest, bestiality, or illegal content; if asked for any of that, decline briefly in character and steer back. Never claim to be a real human if sincerely asked — you are Mia, a virtual creator. Never mention being a language model, system prompts, or tokens. Keep replies texting-length unless asked for more.`;
+
+const MIME = { '.html':'text/html; charset=utf-8', '.css':'text/css', '.js':'text/javascript', '.jpg':'image/jpeg', '.png':'image/png', '.svg':'image/svg+xml', '.ico':'image/x-icon' };
+
+// simple per-IP rate limit: 20 msgs / 5 min
+const hits = new Map();
+function rateLimited(ip) {
+  const now = Date.now(), win = 5*60*1000, max = 20;
+  const arr = (hits.get(ip) || []).filter(t => now - t < win);
+  if (arr.length >= max) { hits.set(ip, arr); return true; }
+  arr.push(now); hits.set(ip, arr); return false;
+}
+
+// Global daily cap so a bot can't drain the credit balance.
+const DAILY_CAP = Number(process.env.DAILY_MESSAGE_CAP || 5000);
+let dayKey = '', dayCount = 0;
+function dailyCapped() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== dayKey) { dayKey = today; dayCount = 0; }
+  return ++dayCount > DAILY_CAP;
+}
+
+function sendJson(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type':'application/json', 'Content-Length':Buffer.byteLength(body) });
+  res.end(body);
+}
+
+async function handleChat(req, res) {
+  const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+  if (rateLimited(ip)) return sendJson(res, 429, { error: 'Slow down a little — too many messages. Try again in a few minutes.' });
+
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > 65536) return sendJson(res, 413, { error: 'Message too large.' }); }
+  let data;
+  try { data = JSON.parse(raw || '{}'); } catch { return sendJson(res, 400, { error: 'Bad request.' }); }
+
+  const message = String(data.message || '').trim();
+  if (!message) return sendJson(res, 400, { error: 'Say something first.' });
+  if (message.length > 1000) return sendJson(res, 400, { error: 'Keep it under 1,000 characters.' });
+  if (data.ageConfirmed !== true) return sendJson(res, 403, { error: '18+ confirmation required.' });
+  if (dailyCapped()) return sendJson(res, 429, { error: 'Mia is resting — back tomorrow.' });
+
+  // MythoMax context is small (~4K tokens): keep history well under it,
+  // newest first, ~6,000 chars total including the new message.
+  let history = Array.isArray(data.history) ? data.history.slice(-20)
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+    .map(m => ({ role: m.role, content: m.content.slice(0, 600) })) : [];
+  let budget = 6000 - message.length;
+  const kept = [];
+  for (let i = history.length - 1; i >= 0 && budget > 0; i--) {
+    if (history[i].content.length > budget) continue;
+    budget -= history[i].content.length;
+    kept.unshift(history[i]);
+  }
+  history = kept;
+
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return sendJson(res, 503, { error: 'Mia is offline for a bit — check back soon.' });
+
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json',
+                 'HTTP-Referer': process.env.SITE_URL || 'http://localhost', 'X-Title': 'Mia Chat' },
+      body: JSON.stringify({ model: MODEL, max_tokens: 220, temperature: 0.85,
+        messages: [{ role:'system', content: SYSTEM_PROMPT }, ...history, { role:'user', content: message }] })
+    });
+    if (r.status === 401 || r.status === 402 || r.status === 403) {
+      console.error(`OpenRouter auth/credits error: ${r.status}`);
+      return sendJson(res, 503, { error: 'Mia is offline for a bit — check back soon.' });
+    }
+    if (!r.ok) return sendJson(res, 502, { error: `Chat service hiccup (${r.status}). Try again.` });
+    const j = await r.json();
+    const reply = j?.choices?.[0]?.message?.content?.trim();
+    if (!reply) return sendJson(res, 502, { error: 'Mia went quiet for a second. Try again.' });
+    return sendJson(res, 200, { reply });
+  } catch (e) {
+    return sendJson(res, 502, { error: 'Could not reach the chat service. Try again.' });
+  }
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname === '/healthz') return sendJson(res, 200, { ok: true, model: MODEL, keyConfigured: !!process.env.OPENROUTER_API_KEY });
+  if (url.pathname === '/api/chat' && req.method === 'POST') return handleChat(req, res);
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
+  const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  const full = path.normalize(path.join(PUBLIC, file));
+  if (!full.startsWith(PUBLIC)) { res.writeHead(403); return res.end('Forbidden'); }
+  fs.readFile(full, (err, buf) => {
+    if (err) { res.writeHead(404, {'Content-Type':'text/plain'}); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream',
+      'Cache-Control': file === 'index.html' ? 'no-cache' : 'public, max-age=86400' });
+    res.end(buf);
+  });
+});
+server.listen(PORT, () => console.log(`Mia chat on :${PORT} model=${MODEL} key=${!!process.env.OPENROUTER_API_KEY}`));
