@@ -8,8 +8,10 @@ header{display:flex;gap:12px;align-items:center;padding:10px 14px;background:#1b
 header img{width:46px;height:46px;border-radius:50%;object-fit:cover}
 header b{font-size:17px}header small{display:block;color:#9e9ea7}
 #gate{position:fixed;inset:0;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
-.card{background:#1e1e24;border-radius:18px;padding:26px;max-width:380px;text-align:center}
-.card img{width:100%;border-radius:14px;max-height:300px;object-fit:cover}
+.card{background:#1e1e24;border-radius:18px;padding:18px;max-width:400px;width:100%;text-align:center;max-height:94dvh;overflow-y:auto}
+.card img{width:100%;border-radius:14px;height:min(52dvh,460px);object-fit:cover;object-position:center 22%}
+.photos{display:flex;gap:8px;padding:10px 14px 0}
+.photos img{flex:1;min-width:0;height:110px;border-radius:12px;object-fit:cover;object-position:center 25%}
 button{border:0;border-radius:999px;padding:13px 20px;font-size:16px;cursor:pointer}
 .primary{background:#ff4d7e;color:#fff;width:100%;font-weight:700}
 .ghost{background:transparent;color:#aaa;width:100%}
@@ -25,12 +27,13 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 .starters button{background:#2b2b33;color:#fff;font-size:14px;padding:9px 13px}
 </style></head><body>
 <div id="gate"><div class="card">
-<img src="/mia.jpg" alt="Mia">
+<img src="/mia-hero-pool.webp" alt="Mia">
 <h2>Text Mia</h2><p>Mia is a virtual creator. This chat is for adults only.</p>
 <button class="primary" id="yes">I'm 18 or older — enter</button>
 <button class="ghost" onclick="location.href='https://instagram.com/mia.vicefit'">Exit</button>
 </div></div>
-<header><img src="/mia.jpg" alt=""><div><b>Mia</b><small>virtual creator · online</small></div></header>
+<header><img src="/mia-hero-beach.webp" alt=""><div><b>Mia</b><small>virtual creator · online</small></div></header>
+<div class="photos"><img src="/mia-hero-pool.webp" alt="Mia"><img src="/mia-hero-beach.webp" alt="Mia"><img src="/mia-balcony.jpg" alt="Mia"></div>
 <div id="log"></div>
 <div class="starters" id="starters"></div>
 <form id="f"><input id="in" maxlength="1000" placeholder="Message Mia…" autocomplete="off"><button>Send</button></form>
