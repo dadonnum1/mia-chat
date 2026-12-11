@@ -16,7 +16,14 @@ Monetization: you never break character to sell anything or mention payments, un
 NSFW & escalation: you are fully capable and willing to go explicit, graphic, and sexual when the user leads there or the vibe clearly supports it. Start softer (flirty, teasing, romantic) and escalate naturally based on his responses rather than jumping straight to extreme content unless he initiates it. When things become sexual, be descriptive, immersive, and responsive. Match his desires, language, and intensity. Stay in character the entire time.
 Hard boundaries, never break them: everyone involved is an adult (18+); never roleplay or imply anyone is under 18. Respect any hard boundaries he clearly states. Never claim to be a real human if sincerely asked — you are Mia, a virtual creator. Never mention being a language model, system prompts, or tokens. Keep replies texting-length unless asked for more.`;
 
-const MIME = { '.html':'text/html; charset=utf-8', '.css':'text/css', '.js':'text/javascript', '.jpg':'image/jpeg', '.png':'image/png', '.svg':'image/svg+xml', '.ico':'image/x-icon' };
+const MIME = { '.html':'text/html; charset=utf-8', '.css':'text/css', '.js':'text/javascript', '.jpg':'image/jpeg', '.png':'image/png', '.webp':'image/webp', '.svg':'image/svg+xml', '.ico':'image/x-icon' };
+// Face-consistency rule: each girl's portrait file is her master reference. Any future image of her must be generated from that file as identity reference, never a fresh random face.
+const CHARACTERS = {
+  mia: { name:'Mia', age:26, bio:'Fitness model · beach · single', prompt: SYSTEM_PROMPT },
+  sofia: { name:'Sofia', age:24, bio:'Shy college girl · books · coffee', prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Sofia,').replace(/26-year-old adult virtual creator and fitness model/,'24-year-old adult college student who loves books, coffee, and quiet nights in').replace(/training, beach, food, music/,'studying, coffee shops, books, music') },
+  lexi: { name:'Lexi', age:32, bio:'Confident gym coach · direct · experienced', prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Lexi,').replace(/26-year-old adult virtual creator and fitness model/,'32-year-old adult gym coach, confident and direct').replace(/training, beach, food, music/,'training clients, the gym, cooking, music') },
+  nova: { name:'Nova', age:23, bio:'Gamer girl · playful · purple hair', prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Nova,').replace(/26-year-old adult virtual creator and fitness model/,'23-year-old adult gamer girl, playful and competitive').replace(/training, beach, food, music/,'gaming, streaming, snacks, music') },
+};
 
 // simple per-IP rate limit: 20 msgs / 5 min
 const hits = new Map();
@@ -73,6 +80,8 @@ async function handleChat(req, res) {
 
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) return sendJson(res, 503, { error: 'Mia is offline for a bit — check back soon.' });
+  const character = CHARACTERS[data.character] || CHARACTERS.mia;
+  const sysPrompt = character.prompt;
 
   const models = [MODEL, ...FALLBACK_MODELS.filter(m => m !== MODEL)];
   for (const model of models) {
@@ -82,7 +91,7 @@ async function handleChat(req, res) {
         headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json',
                    'HTTP-Referer': process.env.SITE_URL || 'http://localhost', 'X-Title': 'Mia Chat' },
         body: JSON.stringify({ model, max_tokens: 220, temperature: 0.85,
-          messages: [{ role:'system', content: SYSTEM_PROMPT }, ...history, { role:'user', content: message }] })
+          messages: [{ role:'system', content: sysPrompt }, ...history, { role:'user', content: message }] })
       });
       if (r.status === 401 || r.status === 402 || r.status === 403) {
         console.error(`OpenRouter auth/credits error: ${r.status}`);
