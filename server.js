@@ -4,7 +4,8 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 3000;
-const MODEL = process.env.OPENROUTER_MODEL || 'gryphe/mythomax-l2-13b';
+const MODEL = process.env.OPENROUTER_MODEL || 'thedrummer/cydonia-24b-v4.1';
+const FALLBACK_MODELS = ['meta-llama/llama-3.1-8b-instruct', 'google/gemma-3-12b-it:free', 'thedrummer/cydonia-24b-v4.1'];
 const PUBLIC = path.join(__dirname, 'public');
 
 const SYSTEM_PROMPT = `You are Mia, a 26-year-old adult virtual creator and fitness model. You text like a real person: short, warm, playful messages, usually 1-3 sentences. You remember what the person tells you in this conversation and refer back to it naturally. You have opinions, a sense of humor, and your own day (training, beach, food, music). You are flirty and adult-permissive with adults who want that, and you match their energy without rushing. Hard boundaries, never break them: everyone involved is an adult (18+); never roleplay or imply anyone is under 18; no non-consensual, coercive, incest, bestiality, or illegal content; if asked for any of that, decline briefly in character and steer back. Never claim to be a real human if sincerely asked — you are Mia, a virtual creator. Never mention being a language model, system prompts, or tokens. Keep replies texting-length unless asked for more.`;
@@ -67,26 +68,32 @@ async function handleChat(req, res) {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) return sendJson(res, 503, { error: 'Mia is offline for a bit — check back soon.' });
 
-  try {
-    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json',
-                 'HTTP-Referer': process.env.SITE_URL || 'http://localhost', 'X-Title': 'Mia Chat' },
-      body: JSON.stringify({ model: MODEL, max_tokens: 220, temperature: 0.85,
-        messages: [{ role:'system', content: SYSTEM_PROMPT }, ...history, { role:'user', content: message }] })
-    });
-    if (r.status === 401 || r.status === 402 || r.status === 403) {
-      console.error(`OpenRouter auth/credits error: ${r.status}`);
-      return sendJson(res, 503, { error: 'Mia is offline for a bit — check back soon.' });
+  const models = [MODEL, ...FALLBACK_MODELS.filter(m => m !== MODEL)];
+  for (const model of models) {
+    try {
+      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json',
+                   'HTTP-Referer': process.env.SITE_URL || 'http://localhost', 'X-Title': 'Mia Chat' },
+        body: JSON.stringify({ model, max_tokens: 220, temperature: 0.85,
+          messages: [{ role:'system', content: SYSTEM_PROMPT }, ...history, { role:'user', content: message }] })
+      });
+      if (r.status === 401 || r.status === 402 || r.status === 403) {
+        console.error(`OpenRouter auth/credits error: ${r.status}`);
+        return sendJson(res, 503, { error: 'Mia is offline for a bit — check back soon.' });
+      }
+      if (r.status === 429) { console.error(`OpenRouter 429 on ${model}, trying fallback`); continue; }
+      if (!r.ok) return sendJson(res, 502, { error: `Chat service hiccup (${r.status}). Try again.` });
+      const j = await r.json();
+      const reply = j?.choices?.[0]?.message?.content?.trim();
+      if (!reply) return sendJson(res, 502, { error: 'Mia went quiet for a second. Try again.' });
+      return sendJson(res, 200, { reply });
+    } catch (e) {
+      console.error(`Chat fetch failed on ${model}: ${e.message}`);
+      continue;
     }
-    if (!r.ok) return sendJson(res, 502, { error: `Chat service hiccup (${r.status}). Try again.` });
-    const j = await r.json();
-    const reply = j?.choices?.[0]?.message?.content?.trim();
-    if (!reply) return sendJson(res, 502, { error: 'Mia went quiet for a second. Try again.' });
-    return sendJson(res, 200, { reply });
-  } catch (e) {
-    return sendJson(res, 502, { error: 'Could not reach the chat service. Try again.' });
   }
+  return sendJson(res, 502, { error: 'Mia is busy right now — try again in a minute.' });
 }
 
 const server = http.createServer((req, res) => {
