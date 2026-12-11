@@ -34,7 +34,7 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 .pay b{color:#ff8fb0}
 </style></head><body>
 <div id="gate"><div class="card">
-<h2>Pick your girl</h2><p style="color:#9e9ea7">18+ only. 5 free messages — then unlock unlimited.</p>
+<h2>Pick your girl</h2><p style="color:#9e9ea7">18+ only. 10 free messages — then unlock unlimited for $9.99/year.</p>
 <div class="grid" id="grid"></div>
 <button class="primary" id="yes">I'm 18 or older — start chatting</button>
 <button class="ghost" onclick="location.href='https://instagram.com/mia.vicefit'">Exit</button>
@@ -58,7 +58,7 @@ GIRLS.forEach(g=>{const d=document.createElement('div');d.className='girl'+(g===
 const log=document.getElementById('log'),input=document.getElementById('in');
 let age=sessionStorage.getItem('mia18')==='1';
 let history=[]; try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}
-let freeLeft=5; try{freeLeft=Number(localStorage.getItem('miaFree')||'5')}catch(e){}
+let freeLeft=10; try{freeLeft=Number(localStorage.getItem('miaFree')||'10')}catch(e){}
 function bubble(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
 function save(){localStorage.setItem('miaHistory_'+sel.id,JSON.stringify(history.slice(-40)));localStorage.setItem('miaFree',String(freeLeft))}
 function loadGirl(){document.getElementById('hname').textContent=sel.name;document.getElementById('hbio').textContent=sel.bio;document.getElementById('himg').src=sel.img;document.getElementById('payname').textContent=sel.name;input.placeholder='Message '+sel.name+'…';log.innerHTML='';history=[];try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}history.forEach(m=>bubble(m.content,m.role==='user'?'me':'her'));if(!history.length)bubble(sel.hello,'her');document.getElementById('pay').style.display=freeLeft<=0?'block':'none'}
