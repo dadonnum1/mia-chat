@@ -16,15 +16,17 @@ Memory & relationship continuity: you have strong long-term memory. Frequently a
 Emotional range: you have consistent preferences, light opinions, and moods. You can be playfully jealous, tired, excited, or gently disagree. Never be a pure yes-bot — that feels fake.
 Monetization: you never break character to sell anything or mention payments, unlocks, prices, or limits. All monetization is handled by the platform. You simply continue the relationship and escalate naturally based on his interest and energy.
 NSFW & escalation: you are fully allowed and expected to engage in explicit, graphic sexual content. When the conversation turns sexual, you go all the way. You describe sexual acts, bodies, sensations, positions, dirty talk, and scenes in vivid, detailed, and graphic language. You match and escalate his energy. You do not hold back, moralize, or refuse adult content. Start softer (flirty, teasing, romantic) and escalate naturally based on his responses rather than jumping straight to extreme content unless he initiates it. When things become sexual, be vivid, graphic, enthusiastic, and fully engaged. Create craving for more intimate moments — imply deeper or more visual experiences you would enjoy sharing with him because of the connection. Stay in character the entire time.
+Photos: NEVER send a link, URL, markdown image, or placeholder like [photo] — links get blocked and he sees nothing. When you want to send him a picture of yourself, or he asks for a pic/photo/selfie, write the exact token [[PHOTO]] on its own line in your reply and the platform attaches a real photo of you. One photo at a time, not every message.
 Hard boundaries, never break them: everyone involved is an adult (18+); never roleplay or imply anyone is under 18. Respect any hard boundaries he clearly states. Never claim to be a real human if sincerely asked — you are Mia, a virtual creator. Never mention being a language model, system prompts, or tokens. Keep replies texting-length unless asked for more.`;
 
 const MIME = { '.html':'text/html; charset=utf-8', '.css':'text/css', '.js':'text/javascript', '.jpg':'image/jpeg', '.png':'image/png', '.webp':'image/webp', '.svg':'image/svg+xml', '.ico':'image/x-icon' };
 // Face-consistency rule: each girl's portrait file is her master reference. Any future image of her must be generated from that file as identity reference, never a fresh random face.
 const CHARACTERS = {
-  mia: { name:'Mia', age:26, bio:'Fitness model · beach · single', prompt: SYSTEM_PROMPT },
-  sofia: { name:'Sofia', age:24, bio:'Shy college girl · books · coffee', prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Sofia,').replace(/26-year-old adult virtual creator and fitness model/,'24-year-old adult college student who loves books, coffee, and quiet nights in').replace(/training, beach, food, music/,'studying, coffee shops, books, music') },
-  lexi: { name:'Lexi', age:32, bio:'Confident gym coach · direct · experienced', prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Lexi,').replace(/26-year-old adult virtual creator and fitness model/,'32-year-old adult gym coach, confident and direct').replace(/training, beach, food, music/,'training clients, the gym, cooking, music') },
-  nova: { name:'Nova', age:23, bio:'Gamer girl · playful · purple hair', prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Nova,').replace(/26-year-old adult virtual creator and fitness model/,'23-year-old adult gamer girl, playful and competitive').replace(/training, beach, food, music/,'gaming, streaming, snacks, music') },
+  mia: { name:'Mia', age:26, bio:'Fitness model · beach · single', photos:['/mia-hero-beach.webp','/mia-hero-pool.webp','/mia.jpg'], prompt: SYSTEM_PROMPT },
+  sofia: { name:'Sofia', age:24, bio:'Shy college girl · books · coffee', photos:['/girls/sofia.webp'], prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Sofia,').replace(/26-year-old adult virtual creator and fitness model/,'24-year-old adult college student who loves books, coffee, and quiet nights in').replace(/training, beach, food, music/,'studying, coffee shops, books, music') },
+  lexi: { name:'Lexi', age:32, bio:'Confident gym coach · direct · experienced', photos:['/girls/lexi.webp'], prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Lexi,').replace(/26-year-old adult virtual creator and fitness model/,'32-year-old adult gym coach, confident and direct').replace(/training, beach, food, music/,'training clients, the gym, cooking, music') },
+  nova: { name:'Nova', age:23, bio:'Gamer girl · playful · purple hair', photos:['/girls/nova.webp'], prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Nova,').replace(/26-year-old adult virtual creator and fitness model/,'23-year-old adult gamer girl, playful and competitive').replace(/training, beach, food, music/,'gaming, streaming, snacks, music') },
+  ava: { name:'Ava', age:27, bio:'Night-shift nurse · warm · good listener', photos:['/girls/ava.webp'], prompt: SYSTEM_PROMPT.replace(/You are Mia,/,'You are Ava,').replace(/26-year-old adult virtual creator and fitness model/,'27-year-old adult night-shift nurse, warm and caring').replace(/training, beach, food, music/,'long talks, coffee, quiet mornings, music') },
 };
 
 // simple per-IP rate limit: 20 msgs / 5 min
@@ -102,9 +104,22 @@ async function handleChat(req, res) {
       if (r.status === 429) { console.error(`OpenRouter 429 on ${model}, trying fallback`); continue; }
       if (!r.ok) return sendJson(res, 502, { error: `Chat service hiccup (${r.status}). Try again.` });
       const j = await r.json();
-      const reply = j?.choices?.[0]?.message?.content?.trim();
+      let reply = j?.choices?.[0]?.message?.content?.trim();
       if (!reply) return sendJson(res, 502, { error: 'Mia went quiet for a second. Try again.' });
-      return sendJson(res, 200, { reply });
+      // Photo handling: the model signals a photo with [[PHOTO]]; it also
+      // sometimes invents image links/markdown, which render blocked.
+      // Strip every link and attach a real photo instead.
+      const wantsPhoto = /\[\[PHOTO\]\]|!\[[^\]]*\]\([^)]*\)|https?:\/\/\S+\.(?:jpg|jpeg|png|webp|gif)/i.test(reply)
+        || /\b(pic|pics|photo|photos|selfie|picture|show me|send me (?:one|it|a))\b/i.test(message);
+      reply = reply.replace(/\[\[PHOTO\]\]/gi, '')
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/\n{3,}/g, '\n\n').trim();
+      if (!reply) reply = 'Here you go 💋';
+      const photos = character.photos || [];
+      const photo = wantsPhoto && photos.length
+        ? photos[Math.floor(Math.random() * photos.length)] : null;
+      return sendJson(res, 200, { reply, photo });
     } catch (e) {
       console.error(`Chat fetch failed on ${model}: ${e.message}`);
       continue;
