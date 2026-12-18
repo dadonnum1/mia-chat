@@ -2,6 +2,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const MODEL = process.env.OPENROUTER_MODEL || 'thedrummer/cydonia-24b-v4.1';
@@ -47,6 +48,142 @@ function dailyCapped() {
   return ++dayCount > DAILY_CAP;
 }
 
+// --- Private analytics: first-party only, no third-party trackers. ---
+// Stats page lives at /stats/<STATS_TOKEN>. Set STATS_TOKEN in the host
+// env (never commit it — this repo is public). Without it, a random token
+// is generated at boot and printed to the server log.
+// Counts persist to stats.json best-effort; on free hosting the disk is
+// wiped on redeploy, so totals reset then. IPs are stored only as salted
+// hashes for unique-visitor counting, never raw.
+const STATS_TOKEN = process.env.STATS_TOKEN || crypto.randomBytes(12).toString('hex');
+const STATS_FILE = path.join(__dirname, 'stats.json');
+function freshStats() {
+  return { since: new Date().toISOString(),
+    totals: { pageViews: 0, visits: 0, chatStarts: 0, messages: 0, botViews: 0 },
+    days: {}, pages: {}, sources: {}, countries: {}, regions: {}, characters: {}, recent: [] };
+}
+let stats = freshStats();
+try { const loaded = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); if (loaded && loaded.totals) stats = loaded; } catch {}
+let saveTimer = null;
+function saveStats() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null;
+    fs.writeFile(STATS_FILE, JSON.stringify(stats), () => {}); }, 5000);
+  if (saveTimer.unref) saveTimer.unref();
+}
+const BOT_RE = /bot|crawl|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegram|discord|preview|headless|lighthouse|pingdom|uptimerobot/i;
+let seenDay = '', seenVisitors = new Set();
+function clientIp(req) {
+  return req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+}
+function dayBucket() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (!stats.days[today]) stats.days[today] = { pageViews: 0, visits: 0, chatStarts: 0, messages: 0 };
+  return stats.days[today];
+}
+function bump(map, key) { if (key) map[key] = (map[key] || 0) + 1; }
+function sourceOf(req, url) {
+  const utm = url.searchParams.get('utm_source');
+  if (utm) return utm.toLowerCase().slice(0, 40);
+  const ref = req.headers.referer || req.headers.referrer;
+  if (!ref) return 'direct';
+  try {
+    const host = new URL(ref).hostname.replace(/^www\./, '');
+    if (host === (req.headers.host || '').split(':')[0].replace(/^www\./, '')) return 'direct';
+    if (/google\./.test(host)) return 'google';
+    if (/instagram\.com/.test(host)) return 'instagram';
+    if (/(^|\.)(x|twitter)\.com$/.test(host)) return 'x/twitter';
+    if (/facebook\.com|fb\.com/.test(host)) return 'facebook';
+    if (/reddit\.com/.test(host)) return 'reddit';
+    if (/bing\.com/.test(host)) return 'bing';
+    if (/duckduckgo\.com/.test(host)) return 'duckduckgo';
+    return host.slice(0, 60);
+  } catch { return 'direct'; }
+}
+function geoOf(req) {
+  const h = req.headers;
+  const country = h['cf-ipcountry'] || h['x-vercel-ip-country'] || h['cloudfront-viewer-country'] || h['x-country-code'] || 'unknown';
+  const region = h['x-vercel-ip-country-region'] || h['cf-region'] || h['cloudfront-viewer-country-region'] || '';
+  return { country: String(country).slice(0, 8), region: String(region).slice(0, 40) };
+}
+function logRecent(type, req, url, extra) {
+  const { country, region } = geoOf(req);
+  stats.recent.unshift({ t: new Date().toISOString(), type,
+    page: url ? url.pathname : '', source: url ? sourceOf(req, url) : '',
+    country, region, ...extra });
+  if (stats.recent.length > 50) stats.recent.length = 50;
+}
+function trackPage(req, url) {
+  if (BOT_RE.test(req.headers['user-agent'] || '')) { stats.totals.botViews++; saveStats(); return; }
+  const day = dayBucket();
+  stats.totals.pageViews++; day.pageViews++;
+  bump(stats.pages, url.pathname);
+  bump(stats.sources, sourceOf(req, url));
+  const { country, region } = geoOf(req);
+  bump(stats.countries, country);
+  if (region) bump(stats.regions, country + ' / ' + region);
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== seenDay) { seenDay = today; seenVisitors = new Set(); }
+  const visitor = crypto.createHash('sha256').update(clientIp(req) + STATS_TOKEN).digest('hex').slice(0, 12);
+  if (!seenVisitors.has(visitor)) { seenVisitors.add(visitor); stats.totals.visits++; day.visits++; }
+  logRecent('view', req, url, {});
+  saveStats();
+}
+function trackChat(req, characterId, isStart) {
+  const day = dayBucket();
+  stats.totals.messages++; day.messages++;
+  if (isStart) { stats.totals.chatStarts++; day.chatStarts++; }
+  bump(stats.characters, characterId || 'mia');
+  if (isStart) logRecent('chat-start', req, null, { page: '/api/chat', source: sourceOf(req, new URL(req.url, 'http://x')), character: characterId || 'mia' });
+  saveStats();
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function topRows(map, n) {
+  const rows = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, n || 15);
+  return rows.length ? rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('') : '<tr><td colspan="2">none yet</td></tr>';
+}
+function statsPage(req, res, url) {
+  if (url.searchParams.get('format') === 'json') return sendJson(res, 200, stats);
+  const today = new Date().toISOString().slice(0, 10);
+  const t = stats.totals, d = stats.days[today] || { pageViews: 0, visits: 0, chatStarts: 0, messages: 0 };
+  const dayRows = Object.entries(stats.days).sort().reverse().slice(0, 14)
+    .map(([k, v]) => `<tr><td>${k}</td><td>${v.visits}</td><td>${v.pageViews}</td><td>${v.chatStarts}</td><td>${v.messages}</td></tr>`).join('');
+  const recentRows = stats.recent.slice(0, 30)
+    .map(r => `<tr><td>${esc(r.t.replace('T', ' ').slice(0, 16))}</td><td>${esc(r.type)}</td><td>${esc(r.page)}</td><td>${esc(r.source)}</td><td>${esc(r.country)}${r.region ? ' / ' + esc(r.region) : ''}</td></tr>`).join('');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Site stats (private)</title>
+<style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:20px;max-width:900px}
+h1{font-size:22px}h2{font-size:16px;margin-top:28px;color:#f9a8d4}
+.cards{display:flex;gap:12px;flex-wrap:wrap}.card{background:#1e1e24;border-radius:12px;padding:14px 18px;min-width:120px}
+.card b{font-size:28px;display:block}.card span{color:#aaa;font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:6px 10px;border-bottom:1px solid #333;text-align:left}
+td:last-child,th:last-child{text-align:right}.note{color:#888;font-size:13px}</style></head><body>
+<h1>AdultAi.si — private stats</h1>
+<p class="note">Counting since ${esc(stats.since.replace('T', ' ').slice(0, 16))} UTC. Counts reset if the site is redeployed (free hosting disk). Bot views excluded: ${t.botViews}.</p>
+<h2>Today (${today} UTC)</h2>
+<div class="cards">
+<div class="card"><b>${d.visits}</b><span>visitors</span></div>
+<div class="card"><b>${d.pageViews}</b><span>page views</span></div>
+<div class="card"><b>${d.chatStarts}</b><span>chats started</span></div>
+<div class="card"><b>${d.messages}</b><span>messages</span></div></div>
+<h2>All time</h2>
+<div class="cards">
+<div class="card"><b>${t.visits}</b><span>visitors</span></div>
+<div class="card"><b>${t.pageViews}</b><span>page views</span></div>
+<div class="card"><b>${t.chatStarts}</b><span>chats started</span></div>
+<div class="card"><b>${t.messages}</b><span>messages</span></div></div>
+<h2>Where they come from</h2><table>${topRows(stats.sources)}</table>
+<h2>Countries</h2><table>${topRows(stats.countries)}</table>
+<h2>Regions</h2><table>${topRows(stats.regions)}</table>
+<h2>Pages</h2><table>${topRows(stats.pages)}</table>
+<h2>Chats by girl</h2><table>${topRows(stats.characters)}</table>
+<h2>Last 14 days</h2><table><tr><th>Day</th><th>Visitors</th><th>Views</th><th>Chats</th><th>Msgs</th></tr>${dayRows || '<tr><td colspan="5">none yet</td></tr>'}</table>
+<h2>Recent activity</h2><table><tr><th>Time UTC</th><th>Type</th><th>Page</th><th>Source</th><th>Where</th></tr>${recentRows || '<tr><td colspan="5">none yet</td></tr>'}</table>
+</body></html>`;
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' });
+  res.end(html);
+}
+
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, { 'Content-Type':'application/json', 'Content-Length':Buffer.byteLength(body) });
@@ -67,6 +204,8 @@ async function handleChat(req, res) {
   if (message.length > 1000) return sendJson(res, 400, { error: 'Keep it under 1,000 characters.' });
   if (data.ageConfirmed !== true) return sendJson(res, 403, { error: '18+ confirmation required.' });
   if (dailyCapped()) return sendJson(res, 429, { error: 'Mia is resting — back tomorrow.' });
+  trackChat(req, CHARACTERS[data.character] ? data.character : 'mia',
+    !Array.isArray(data.history) || data.history.length === 0);
 
   // MythoMax context is small (~4K tokens): keep history well under it,
   // newest first, ~6,000 chars total including the new message.
@@ -133,6 +272,8 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz') return sendJson(res, 200, { ok: true, model: MODEL, keyConfigured: !!process.env.OPENROUTER_API_KEY });
   if (url.pathname === '/api/chat' && req.method === 'POST') return handleChat(req, res);
   if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
+  if (url.pathname === '/stats/' + STATS_TOKEN) return statsPage(req, res, url);
+  if (url.pathname === '/' || url.pathname.endsWith('.html')) trackPage(req, url);
   const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   const full = path.normalize(path.join(PUBLIC, file));
   if (!full.startsWith(PUBLIC)) { res.writeHead(403); return res.end('Forbidden'); }
@@ -143,4 +284,7 @@ const server = http.createServer((req, res) => {
     res.end(buf);
   });
 });
-server.listen(PORT, () => console.log(`Mia chat on :${PORT} model=${MODEL} key=${!!process.env.OPENROUTER_API_KEY}`));
+server.listen(PORT, () => {
+  console.log(`Mia chat on :${PORT} model=${MODEL} key=${!!process.env.OPENROUTER_API_KEY}`);
+  if (!process.env.STATS_TOKEN) console.log(`Private stats path (generated, set STATS_TOKEN env to fix it): /stats/${STATS_TOKEN}`);
+});
