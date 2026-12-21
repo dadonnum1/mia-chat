@@ -32,13 +32,19 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 .starters button{background:#2b2b33;color:#fff;font-size:14px;padding:9px 13px}
 .pay{padding:12px 16px;background:#2b1a22;border-top:1px solid #ff4d7e;text-align:center;display:none}
 .pay b{color:#ff8fb0}
+#heat{padding:10px 16px 2px;background:#1b1b1f}
+#heat .row{display:flex;justify-content:space-between;font-size:13px;color:#ffb3c6;margin-bottom:6px}
+#heatbar{height:10px;border-radius:999px;background:#333;overflow:hidden}
+#heatfill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#ff8fb0,#ff4d7e,#ff2e2e);transition:width .6s}
+#stageimg{width:100%;height:150px;object-fit:cover;object-position:center 25%;border-radius:12px;margin-top:8px;display:block}
+.locked{filter:blur(14px) brightness(.75)}
 </style></head><body>
 <div id="gate"><div class="card">
 <img src="/mia-hero-pool.webp" alt="Mia">
 <h1 style="margin:12px 0 4px;font-size:26px">She remembers you. She texts first.</h1>
 <p style="color:#9e9ea7;margin:0">Five AI girls, each with her own personality. Explicit chat when you lead there. No app, no account to start.</p>
 <ul style="text-align:left;color:#ddd;line-height:1.7;margin:12px 0;padding-left:20px">
-<li><b>30 free messages</b> — enough to feel the chemistry</li>
+<li><b>Strip Challenge:</b> can you get Mia to take her clothes off? <b>30 free messages</b> — raise her heat meter</li>
 <li>Memory between chats, photos in chat</li>
 <li>Unlimited for <b>$9.99/year</b> — less than a coffee a month</li>
 </ul>
@@ -53,10 +59,11 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 <p style="color:#777;font-size:12px;margin:10px 0 0">18+ only. All characters are AI (virtual), not real people. By entering you confirm you are of legal age in your location. <a href="/how-it-works.html" style="color:#9e9ea7">How it works</a></p>
 </div></div>
 <header><img id="himg" src="/mia-hero-beach.webp" alt=""><div><b id="hname">Mia</b><small id="hbio">virtual creator · online</small></div></header>
+<div id="heat"><div class="row"><span>🔥 Mia's heat: <b id="heatstage">Cold</b></span><span id="heatpct">0%</span></div><div id="heatbar"><div id="heatfill"></div></div><img id="stageimg" src="/mia.jpg" alt="Mia"></div>
 <div class="photos" id="photos"><img src="/mia-hero-pool.webp" alt="Mia"><img src="/mia-hero-beach.webp" alt="Mia"></div>
 <div id="log"></div>
 <div class="starters" id="starters"></div>
-<div class="pay" id="pay"><b>Free messages used up 💋</b><br>Unlock unlimited chat with <span id="payname">Mia</span> — $9.99/year.</div>
+<div class="pay" id="pay"><b>Free messages used up 💋</b><br>Unlock the final reveal + unlimited chat with <span id="payname">Mia</span> — $9.99/year.</div>
 <form id="f"><input id="in" maxlength="1000" placeholder="Message…" autocomplete="off"><button>Send</button></form>
 <script>
 const GIRLS=[
@@ -77,6 +84,13 @@ function bubble(text,cls){const d=document.createElement('div');d.className='msg
 function bubblePhoto(src){const d=document.createElement('div');d.className='msg her';d.style.padding='6px';const i=document.createElement('img');i.src=src;i.alt=sel.name;i.style.cssText='display:block;max-width:240px;width:100%;border-radius:14px';i.onload=()=>{log.scrollTop=log.scrollHeight};d.appendChild(i);log.appendChild(d);log.scrollTop=log.scrollHeight}
 function save(){localStorage.setItem('miaHistory_'+sel.id,JSON.stringify(history.slice(-40)));localStorage.setItem('miaFree30',String(freeLeft))}
 function loadGirl(){document.getElementById('hname').textContent=sel.name;document.getElementById('hbio').textContent=sel.bio;document.getElementById('himg').src=sel.img;document.getElementById('payname').textContent=sel.name;input.placeholder='Message '+sel.name+'…';log.innerHTML='';history=[];try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}history.forEach(m=>bubble(m.content,m.role==='user'?'me':'her'));if(!history.length)bubble(sel.hello,'her');document.getElementById('pay').style.display=freeLeft<=0?'block':'none'}
+const STAGES=[{at:0,name:'Cold',img:'/mia.jpg'},{at:20,name:'Teasing',img:'/mia-hero-beach.webp'},{at:40,name:'Warm',img:'/mia-hero-pool.webp'},{at:60,name:'Hot',img:'/mia-challenge-hot.jpg'},{at:80,name:'Explicit 🔒',img:'/mia-challenge-locked.jpg'}];
+let heat=0;try{heat=Math.min(70,Number(localStorage.getItem('miaHeat')||0))}catch(e){}
+let unlocked=new Set();try{unlocked=new Set(JSON.parse(localStorage.getItem('miaUnlocked')||'[]'))}catch(e){}
+function stageOf(h){let cur=STAGES[0];STAGES.forEach(st=>{if(h>=st.at)cur=st});return cur}
+function renderHeat(){const st=stageOf(heat);document.getElementById('heatfill').style.width=heat+'%';document.getElementById('heatpct').textContent=heat+'%'+(heat>=70?' · free cap':'');document.getElementById('heatstage').textContent=heat>=70?'Hot — final reveal locked 🔒':st.name;const im=document.getElementById('stageimg');im.src=heat>=70?'/mia-challenge-locked.jpg':st.img;im.className=heat>=70?'locked':'';localStorage.setItem('miaHeat',String(heat));localStorage.setItem('miaUnlocked',JSON.stringify([...unlocked]))}
+function scoreHeat(text){let pts=3;const t=text.toLowerCase();const flirt=['sexy','hot','beautiful','gorgeous','kiss','touch','undress','clothes off','strip','naked','body','want you','desire','tease','naughty','bed','love','cute','amazing','pretty','stunning'];flirt.forEach(w=>{if(t.includes(w))pts+=4});if(text.includes('?'))pts+=1;if(text.length>40)pts+=2;const before=heat;heat=Math.min(70,heat+pts);STAGES.forEach(st=>{if(st.at>0&&st.at<80&&before<st.at&&heat>=st.at&&!unlocked.has(st.at)){unlocked.add(st.at);setTimeout(()=>{bubble('Okay… you earned this one 😏','her');bubblePhoto(st.img)},600)}});if(heat>=70&&before<70)setTimeout(()=>{bubble('You got me hot… the rest is behind the unlock 🔒','her');document.getElementById('pay').style.display='block'},700);renderHeat()}
+renderHeat();
 ['Hey','What are you up to today?','You look amazing'].forEach(s=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>{input.value=s;document.getElementById('f').requestSubmit()};document.getElementById('starters').appendChild(b)});
 function gate(){document.getElementById('gate').style.display=age?'none':'flex'}
 document.getElementById('yes').onclick=()=>{age=true;sessionStorage.setItem('mia18','1');gate();loadGirl();input.focus()};
@@ -84,10 +98,10 @@ gate();loadGirl();
 document.getElementById('f').onsubmit=async e=>{
  e.preventDefault();const text=input.value.trim();if(!text||!age)return;
  if(freeLeft<=0){document.getElementById('pay').style.display='block';return}
- input.value='';bubble(text,'me');
+ input.value='';bubble(text,'me');if(sel.id==='mia')scoreHeat(text);
  const t=document.createElement('div');t.className='typing';t.textContent=sel.name+' is typing…';log.appendChild(t);log.scrollTop=log.scrollHeight;
  try{
-  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,history:history.slice(-20),ageConfirmed:true,character:sel.id})});
+  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,history:history.slice(-20),ageConfirmed:true,character:sel.id,heat:heat,stage:stageOf(heat).name})});
   const j=await r.json();t.remove();
   if(!r.ok){bubble(j.error||'Something went wrong.','her');return}
   bubble(j.reply,'her');if(j.photo)bubblePhoto(j.photo);history.push({role:'user',content:text},{role:'assistant',content:j.reply});freeLeft--;save();if(freeLeft<=0)document.getElementById('pay').style.display='block';
