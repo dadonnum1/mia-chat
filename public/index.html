@@ -34,10 +34,23 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 .pay b{color:#ff8fb0}
 </style></head><body>
 <div id="gate"><div class="card">
-<h2>Pick your girl</h2><p style="color:#9e9ea7">18+ only. 10 free messages — then unlock unlimited for $9.99/year.</p>
+<img src="/mia-hero-pool.webp" alt="Mia">
+<h1 style="margin:12px 0 4px;font-size:26px">She remembers you. She texts first.</h1>
+<p style="color:#9e9ea7;margin:0">Five AI girls, each with her own personality. Explicit chat when you lead there. No app, no account to start.</p>
+<ul style="text-align:left;color:#ddd;line-height:1.7;margin:12px 0;padding-left:20px">
+<li><b>30 free messages</b> — enough to feel the chemistry</li>
+<li>Memory between chats, photos in chat</li>
+<li>Unlimited for <b>$9.99/year</b> — less than a coffee a month</li>
+</ul>
+<h2 style="margin:8px 0 0">Pick your girl</h2><p style="color:#9e9ea7">18+ only.</p>
 <div class="grid" id="grid"></div>
+<div style="text-align:left;background:#26262e;border-radius:14px;padding:12px 14px;margin:0 0 14px">
+<b>What $9.99/year unlocks</b>
+<ul style="color:#ddd;line-height:1.7;margin:6px 0 0;padding-left:20px"><li>Unlimited messages, all five girls</li><li>She keeps remembering you</li><li>One payment for the whole year — no monthly bill</li></ul>
+</div>
 <button class="primary" id="yes">I'm 18 or older — start chatting</button>
 <button class="ghost" onclick="location.href='https://instagram.com/mia.vicefit'">Exit</button>
+<p style="color:#777;font-size:12px;margin:10px 0 0">18+ only. All characters are AI (virtual), not real people. By entering you confirm you are of legal age in your location. <a href="/how-it-works.html" style="color:#9e9ea7">How it works</a></p>
 </div></div>
 <header><img id="himg" src="/mia-hero-beach.webp" alt=""><div><b id="hname">Mia</b><small id="hbio">virtual creator · online</small></div></header>
 <div class="photos" id="photos"><img src="/mia-hero-pool.webp" alt="Mia"><img src="/mia-hero-beach.webp" alt="Mia"></div>
@@ -59,10 +72,10 @@ GIRLS.forEach(g=>{const d=document.createElement('div');d.className='girl'+(g===
 const log=document.getElementById('log'),input=document.getElementById('in');
 let age=sessionStorage.getItem('mia18')==='1';
 let history=[]; try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}
-let freeLeft=10; try{freeLeft=Number(localStorage.getItem('miaFree')||'10')}catch(e){}
+let freeLeft=30; try{const s=localStorage.getItem('miaFree30');freeLeft=s===null?30:Number(s)}catch(e){}
 function bubble(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
 function bubblePhoto(src){const d=document.createElement('div');d.className='msg her';d.style.padding='6px';const i=document.createElement('img');i.src=src;i.alt=sel.name;i.style.cssText='display:block;max-width:240px;width:100%;border-radius:14px';i.onload=()=>{log.scrollTop=log.scrollHeight};d.appendChild(i);log.appendChild(d);log.scrollTop=log.scrollHeight}
-function save(){localStorage.setItem('miaHistory_'+sel.id,JSON.stringify(history.slice(-40)));localStorage.setItem('miaFree',String(freeLeft))}
+function save(){localStorage.setItem('miaHistory_'+sel.id,JSON.stringify(history.slice(-40)));localStorage.setItem('miaFree30',String(freeLeft))}
 function loadGirl(){document.getElementById('hname').textContent=sel.name;document.getElementById('hbio').textContent=sel.bio;document.getElementById('himg').src=sel.img;document.getElementById('payname').textContent=sel.name;input.placeholder='Message '+sel.name+'…';log.innerHTML='';history=[];try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}history.forEach(m=>bubble(m.content,m.role==='user'?'me':'her'));if(!history.length)bubble(sel.hello,'her');document.getElementById('pay').style.display=freeLeft<=0?'block':'none'}
 ['Hey','What are you up to today?','You look amazing'].forEach(s=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>{input.value=s;document.getElementById('f').requestSubmit()};document.getElementById('starters').appendChild(b)});
 function gate(){document.getElementById('gate').style.display=age?'none':'flex'}
