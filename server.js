@@ -190,6 +190,141 @@ function sendJson(res, code, obj) {
   res.end(body);
 }
 
+// --- Base USDC payments (Option A: user sends USDC, pastes tx hash,
+// server verifies the Transfer on-chain via public Base RPC) ---
+// Receiving address comes from the BASE_PAYMENT_ADDRESS env var on the
+// host (Render). The fallback constant is intentionally EMPTY — never
+// hardcode a guessed or fake address. While unconfigured, the pay box
+// shows "payments opening shortly" and no address, and verify returns 503.
+const BASE_PAYMENT_ADDRESS_FALLBACK = '0xdB098177158546421D9E38f80E506766A47c22Ce'; // Mike's Base receiving address, supplied 2026-12-23; env overrides
+const BASE_PAYMENT_ADDRESS = (process.env.BASE_PAYMENT_ADDRESS || BASE_PAYMENT_ADDRESS_FALLBACK || '').trim();
+const BASE_RPC_URL = process.env.BASE_RPC_URL || 'https://mainnet.base.org';
+const USDC_BASE_CONTRACT = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'; // Circle native USDC on Base, 6 decimals
+const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'; // Transfer(address,address,uint256)
+const PAY_TIERS = {
+  reveal:    { priceUsd: 0.75, amount: 750000n,  label: 'Final reveal',            unlocks: ['reveal'] },
+  story:     { priceUsd: 1.50, amount: 1500000n, label: 'Her private story',       unlocks: ['story'] },
+  scene:     { priceUsd: 3.00, amount: 3000000n, label: 'Full scene',              unlocks: ['reveal', 'story', 'scene'] },
+  unlimited: { priceUsd: 9.99, amount: 9990000n, label: 'Unlimited — 1 year',      unlocks: ['reveal', 'story', 'scene', 'unlimited'] },
+};
+function isValidAddress(a) { return /^0x[0-9a-fA-F]{40}$/.test(a || ''); }
+const paymentsConfigured = isValidAddress(BASE_PAYMENT_ADDRESS);
+if (BASE_PAYMENT_ADDRESS && !paymentsConfigured) console.error('BASE_PAYMENT_ADDRESS is set but not a valid 0x address — payments disabled.');
+
+// Used tx hashes persist to a JSON file so a hash can't be replayed from
+// another browser. LIMITATION: Render free-tier disk is wiped on redeploy/
+// restart, which clears this file — after a wipe, a public on-chain hash
+// could be replayed once for the same tier unlock. No funds are at risk
+// (money already received); worst case is a free unlock. The same browser
+// re-submitting its own hash re-grants its own unlock (e.g. after clearing
+// site data is NOT covered — browserId lives in localStorage too).
+const PAYMENTS_FILE = process.env.PAYMENTS_FILE || path.join(__dirname, 'used-payments.json');
+let usedPayments = {};
+try { const loaded = JSON.parse(fs.readFileSync(PAYMENTS_FILE, 'utf8')); if (loaded && typeof loaded === 'object') usedPayments = loaded; } catch {}
+function savePayments() {
+  try { fs.writeFileSync(PAYMENTS_FILE, JSON.stringify(usedPayments)); }
+  catch (e) { console.error('used-payments save failed:', e.message); }
+}
+
+// Pure receipt check, unit-tested with mocked receipts. Sums every native
+// USDC Transfer log in the tx whose recipient is our address.
+function verifyReceipt(receipt, address, minAmount) {
+  if (!receipt) return { ok: false, code: 'not_found', error: 'Transaction not found yet — if you just sent it, wait a few seconds and try again.' };
+  if (receipt.status !== '0x1') return { ok: false, code: 'failed_tx', error: 'That transaction failed on-chain, so no payment was received.' };
+  const wantTo = '0x' + '0'.repeat(24) + address.slice(2).toLowerCase();
+  let total = 0n;
+  for (const log of receipt.logs || []) {
+    if (!log || String(log.address || '').toLowerCase() !== USDC_BASE_CONTRACT) continue;
+    const topics = log.topics || [];
+    if (String(topics[0] || '').toLowerCase() !== ERC20_TRANSFER_TOPIC) continue;
+    if (String(topics[2] || '').toLowerCase() !== wantTo) continue;
+    try { total += BigInt(log.data); } catch {}
+  }
+  if (total === 0n) return { ok: false, code: 'no_transfer', error: 'No USDC payment to our address in that transaction. Check you sent USDC (not ETH) on the Base network to the exact address shown.' };
+  if (total < minAmount) return { ok: false, code: 'underpaid', error: `That payment is ${(Number(total) / 1e6).toFixed(2)} USDC, less than the $${(Number(minAmount) / 1e6).toFixed(2)} for this unlock. Send the difference in a new transaction and paste that hash.` };
+  return { ok: true, amount: total };
+}
+
+async function fetchReceipt(txHash) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const r = await fetch(BASE_RPC_URL, {
+      method: 'POST', signal: ctrl.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getTransactionReceipt', params: [txHash] }),
+    });
+    if (!r.ok) throw new Error('RPC HTTP ' + r.status);
+    const j = await r.json();
+    if (j.error) throw new Error('RPC error: ' + (j.error.message || JSON.stringify(j.error)));
+    return j.result || null;
+  } finally { clearTimeout(timer); }
+}
+
+// deps are injectable for unit tests (mock RPC + temp store).
+async function processPayment(input, deps) {
+  const d = deps || {};
+  const address = d.address !== undefined ? d.address : BASE_PAYMENT_ADDRESS;
+  const store = d.store || usedPayments;
+  const save = d.save || savePayments;
+  const getReceipt = d.getReceipt || fetchReceipt;
+  const tierId = String((input && input.tier) || '');
+  const txHash = String((input && input.txHash) || '').trim();
+  const browserId = String((input && input.browserId) || '').slice(0, 80);
+  if (!isValidAddress(address)) return { status: 503, body: { error: 'Payments are opening shortly — check back soon.' } };
+  if (!PAY_TIERS[tierId]) return { status: 400, body: { error: 'Pick an unlock first.' } };
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return { status: 400, body: { error: 'That does not look like a transaction hash (0x + 64 characters). Copy it from your wallet history.' } };
+  const key = txHash.toLowerCase();
+  const existing = store[key];
+  if (existing) {
+    // Same browser re-verifying its own payment re-grants the same unlock;
+    // any other browser reusing the hash is rejected.
+    if (browserId && existing.browserId === browserId) {
+      const t = PAY_TIERS[existing.tier] || PAY_TIERS[tierId];
+      return { status: 200, body: { ok: true, alreadyUsed: true, tier: existing.tier, unlocks: t.unlocks, txHash: key } };
+    }
+    return { status: 409, body: { error: 'That transaction hash was already used for an unlock.' } };
+  }
+  let receipt;
+  try { receipt = await getReceipt(txHash); }
+  catch (e) { console.error('Base RPC receipt fetch failed:', e.message); return { status: 502, body: { error: 'Could not check the blockchain just now — try again in a minute.' } }; }
+  const check = verifyReceipt(receipt, address, PAY_TIERS[tierId].amount);
+  if (!check.ok) return { status: check.code === 'not_found' ? 404 : 400, body: { error: check.error, code: check.code } };
+  // Grant the highest tier the amount actually covers, so overpaying or
+  // picking the wrong tier never burns a payment.
+  let granted = tierId;
+  for (const [id, t] of Object.entries(PAY_TIERS)) if (check.amount >= t.amount) granted = id;
+  store[key] = { tier: granted, browserId, amount: check.amount.toString(), at: new Date().toISOString() };
+  save();
+  return { status: 200, body: { ok: true, tier: granted, unlocks: PAY_TIERS[granted].unlocks, txHash: key, amountUsdc: Number(check.amount) / 1e6 } };
+}
+
+const payHits = new Map();
+function payRateLimited(ip) {
+  const now = Date.now(), win = 5 * 60 * 1000, max = 15;
+  const arr = (payHits.get(ip) || []).filter(t => now - t < win);
+  if (arr.length >= max) { payHits.set(ip, arr); return true; }
+  arr.push(now); payHits.set(ip, arr); return false;
+}
+function handlePayConfig(req, res) {
+  return sendJson(res, 200, {
+    configured: paymentsConfigured,
+    chain: 'Base', token: 'USDC',
+    address: paymentsConfigured ? BASE_PAYMENT_ADDRESS : null,
+    tiers: Object.entries(PAY_TIERS).map(([id, t]) => ({ id, label: t.label, priceUsd: t.priceUsd, unlocks: t.unlocks })),
+  });
+}
+async function handlePayVerify(req, res) {
+  if (payRateLimited(clientIp(req))) return sendJson(res, 429, { error: 'Too many checks — wait a few minutes and try again.' });
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > 4096) return sendJson(res, 413, { error: 'Request too large.' }); }
+  let data;
+  try { data = JSON.parse(raw || '{}'); } catch { return sendJson(res, 400, { error: 'Bad request.' }); }
+  const { status, body } = await processPayment(data);
+  if (body.ok) logRecent('payment', req, null, { page: '/api/pay/verify', source: body.tier }); saveStats();
+  return sendJson(res, status, body);
+}
+
 async function handleChat(req, res) {
   const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
   if (rateLimited(ip)) return sendJson(res, 429, { error: 'Slow down a little — too many messages. Try again in a few minutes.' });
@@ -273,6 +408,8 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/healthz') return sendJson(res, 200, { ok: true, model: MODEL, keyConfigured: !!process.env.OPENROUTER_API_KEY });
   if (url.pathname === '/api/chat' && req.method === 'POST') return handleChat(req, res);
+  if (url.pathname === '/api/pay/config' && req.method === 'GET') return handlePayConfig(req, res);
+  if (url.pathname === '/api/pay/verify' && req.method === 'POST') return handlePayVerify(req, res);
   if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
   if (url.pathname === '/stats/' + STATS_TOKEN) return statsPage(req, res, url);
   if (url.pathname === '/' || url.pathname.endsWith('.html')) trackPage(req, url);
@@ -286,7 +423,10 @@ const server = http.createServer((req, res) => {
     res.end(buf);
   });
 });
-server.listen(PORT, () => {
-  console.log(`Mia chat on :${PORT} model=${MODEL} key=${!!process.env.OPENROUTER_API_KEY}`);
-  if (!process.env.STATS_TOKEN) console.log(`Private stats path (generated, set STATS_TOKEN env to fix it): /stats/${STATS_TOKEN}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`Mia chat on :${PORT} model=${MODEL} key=${!!process.env.OPENROUTER_API_KEY} payments=${paymentsConfigured ? 'configured' : 'UNCONFIGURED (set BASE_PAYMENT_ADDRESS)'}`);
+    if (!process.env.STATS_TOKEN) console.log(`Private stats path (generated, set STATS_TOKEN env to fix it): /stats/${STATS_TOKEN}`);
+  });
+}
+module.exports = { verifyReceipt, processPayment, PAY_TIERS, USDC_BASE_CONTRACT, ERC20_TRANSFER_TOPIC, isValidAddress };
