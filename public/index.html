@@ -38,6 +38,20 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 #heatfill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#ff8fb0,#ff4d7e,#ff2e2e);transition:width .6s}
 #stageimg{width:100%;height:150px;object-fit:cover;object-position:center 25%;border-radius:12px;margin-top:8px;display:block}
 .locked{filter:blur(14px) brightness(.75)}
+.pay{text-align:left}
+.pay .tiers{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.pay .tier{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#26262e;color:#fff;border:1px solid #444;border-radius:12px;padding:11px 14px;font-size:15px;text-align:left;width:100%}
+.pay .tier.sel{border-color:#ff4d7e;outline:2px solid #ff4d7e}
+.pay .tier b{color:#ff8fb0;white-space:nowrap}
+.pay .tier.owned{opacity:.65}
+.pay .addr{word-break:break-all;background:#1b1b1f;border:1px dashed #666;border-radius:10px;padding:10px;font-size:13px;margin:8px 0}
+.pay .row2{display:flex;gap:8px;margin:8px 0}
+.pay .row2 input{flex:1;min-width:0;border-radius:12px;font-size:14px;padding:11px 12px}
+.pay .row2 button{background:#ff4d7e;color:#fff;font-weight:700;padding:11px 16px;font-size:15px;white-space:nowrap}
+.pay .copy{background:#2b2b33;color:#fff;padding:8px 14px;font-size:14px}
+.pay small{color:#9e9ea7;display:block;line-height:1.45}
+#paystatus{margin-top:8px;font-size:14px;min-height:18px}
+#unlockbtn{background:none;color:#ff8fb0;font-size:13px;padding:6px 2px 0;text-decoration:underline}
 </style></head><body>
 <div id="gate"><div class="card">
 <img src="/mia-hero-pool.webp" alt="Mia">
@@ -46,7 +60,7 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 <ul style="text-align:left;color:#ddd;line-height:1.7;margin:12px 0;padding-left:20px">
 <li><b>Strip Challenge:</b> can you get Mia to take her clothes off? <b>30 free messages</b> — raise her heat meter</li>
 <li>Memory between chats, photos in chat</li>
-<li>Unlimited for <b>$9.99/year</b> — less than a coffee a month</li>
+<li>Unlocks from <b>$0.75</b>, unlimited for <b>$9.99/year</b> — pay in USDC, no card, no account</li>
 </ul>
 <h2 style="margin:8px 0 0">Pick your girl</h2><p style="color:#9e9ea7">18+ only.</p>
 <div class="grid" id="grid"></div>
@@ -59,11 +73,11 @@ form button{background:#ff4d7e;color:#fff;font-weight:700}
 <p style="color:#777;font-size:12px;margin:10px 0 0">18+ only. All characters are AI (virtual), not real people. By entering you confirm you are of legal age in your location. <a href="/how-it-works.html" style="color:#9e9ea7">How it works</a> · <a href="/ai-chatbot-with-photos.html" style="color:#9e9ea7">AI chatbot with photos</a> · <a href="/best-ai-girlfriend-chat.html" style="color:#9e9ea7">Best AI girlfriend chat</a> · <a href="/mia-vs-candy-ai.html" style="color:#9e9ea7">Mia vs Candy AI</a> · <a href="/mia-vs-kindroid.html" style="color:#9e9ea7">Mia vs Kindroid</a> · <a href="/mia-vs-replika.html" style="color:#9e9ea7">Mia vs Replika</a></p>
 </div></div>
 <header><img id="himg" src="/mia-hero-beach.webp" alt=""><div><b id="hname">Mia</b><small id="hbio">virtual creator · online</small></div></header>
-<div id="heat"><div class="row"><span>🔥 Mia's heat: <b id="heatstage">Cold</b></span><span id="heatpct">0%</span></div><div id="heatbar"><div id="heatfill"></div></div><img id="stageimg" src="/mia.jpg" alt="Mia"></div>
+<div id="heat"><div class="row"><span>🔥 Mia's heat: <b id="heatstage">Cold</b></span><span id="heatpct">0%</span></div><div id="heatbar"><div id="heatfill"></div></div><img id="stageimg" src="/mia.jpg" alt="Mia"><button id="unlockbtn" type="button">🔓 Unlocks — from $0.75</button></div>
 <div class="photos" id="photos"><img src="/mia-hero-pool.webp" alt="Mia"><img src="/mia-hero-beach.webp" alt="Mia"></div>
 <div id="log"></div>
 <div class="starters" id="starters"></div>
-<div class="pay" id="pay"><b>Free messages used up 💋</b><br>Unlock the final reveal + unlimited chat with <span id="payname">Mia</span> — $9.99/year.</div>
+<div class="pay" id="pay"><b id="paytitle">Unlock <span id="payname">Mia</span> 💋</b><div id="paybody"><small>Loading payment options…</small></div></div>
 <form id="f"><input id="in" maxlength="1000" placeholder="Message…" autocomplete="off"><button>Send</button></form>
 <script>
 const GIRLS=[
@@ -80,31 +94,83 @@ const log=document.getElementById('log'),input=document.getElementById('in');
 let age=sessionStorage.getItem('mia18')==='1';
 let history=[]; try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}
 let freeLeft=30; try{const s=localStorage.getItem('miaFree30');freeLeft=s===null?30:Number(s)}catch(e){}
+// Paid unlocks (Base USDC). Flags + grant token live in localStorage, same
+// trust level as the free-message counter above.
+let payUnlocks={}; try{payUnlocks=JSON.parse(localStorage.getItem('miaPayUnlocks')||'{}')}catch(e){}
+const isUnlimited=()=>!!payUnlocks.unlimited;
+const hasReveal=()=>!!(payUnlocks.reveal||payUnlocks.unlimited);
+const heatCap=()=>isUnlimited()?100:70;
+let browserId=''; try{browserId=localStorage.getItem('miaBrowserId')||'';if(!browserId){browserId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'b'+Date.now()+'-'+Math.random().toString(16).slice(2);localStorage.setItem('miaBrowserId',browserId)}}catch(e){}
 function bubble(text,cls){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
 function bubblePhoto(src){const d=document.createElement('div');d.className='msg her';d.style.padding='6px';const i=document.createElement('img');i.src=src;i.alt=sel.name;i.style.cssText='display:block;max-width:240px;width:100%;border-radius:14px';i.onload=()=>{log.scrollTop=log.scrollHeight};d.appendChild(i);log.appendChild(d);log.scrollTop=log.scrollHeight}
 function save(){localStorage.setItem('miaHistory_'+sel.id,JSON.stringify(history.slice(-40)));localStorage.setItem('miaFree30',String(freeLeft))}
-function loadGirl(){document.getElementById('hname').textContent=sel.name;document.getElementById('hbio').textContent=sel.bio;document.getElementById('himg').src=sel.img;document.getElementById('payname').textContent=sel.name;input.placeholder='Message '+sel.name+'…';log.innerHTML='';history=[];try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}history.forEach(m=>bubble(m.content,m.role==='user'?'me':'her'));if(!history.length)bubble(sel.hello,'her');document.getElementById('pay').style.display=freeLeft<=0?'block':'none'}
+function loadGirl(){document.getElementById('hname').textContent=sel.name;document.getElementById('hbio').textContent=sel.bio;document.getElementById('himg').src=sel.img;document.getElementById('payname').textContent=sel.name;input.placeholder='Message '+sel.name+'…';log.innerHTML='';history=[];try{history=JSON.parse(localStorage.getItem('miaHistory_'+sel.id)||'[]')}catch(e){}history.forEach(m=>bubble(m.content,m.role==='user'?'me':'her'));if(!history.length)bubble(sel.hello,'her');document.getElementById('pay').style.display=(freeLeft<=0&&!isUnlimited())?'block':'none'}
 const STAGES=[{at:0,name:'Cold',img:'/mia.jpg'},{at:20,name:'Teasing',img:'/mia-hero-beach.webp'},{at:40,name:'Warm',img:'/mia-hero-pool.webp'},{at:60,name:'Hot',img:'/mia-challenge-hot.jpg'},{at:80,name:'Explicit 🔒',img:'/mia-challenge-locked.jpg'}];
-let heat=0;try{heat=Math.min(70,Number(localStorage.getItem('miaHeat')||0))}catch(e){}
+let heat=0;try{heat=Math.min(heatCap(),Number(localStorage.getItem('miaHeat')||0))}catch(e){}
 let unlocked=new Set();try{unlocked=new Set(JSON.parse(localStorage.getItem('miaUnlocked')||'[]'))}catch(e){}
 function stageOf(h){let cur=STAGES[0];STAGES.forEach(st=>{if(h>=st.at)cur=st});return cur}
-function renderHeat(){const st=stageOf(heat);document.getElementById('heatfill').style.width=heat+'%';document.getElementById('heatpct').textContent=heat+'%'+(heat>=70?' · free cap':'');document.getElementById('heatstage').textContent=heat>=70?'Hot — final reveal locked 🔒':st.name;const im=document.getElementById('stageimg');im.src=heat>=70?'/mia-challenge-locked.jpg':st.img;im.className=heat>=70?'locked':'';localStorage.setItem('miaHeat',String(heat));localStorage.setItem('miaUnlocked',JSON.stringify([...unlocked]))}
-function scoreHeat(text){let pts=3;const t=text.toLowerCase();const flirt=['sexy','hot','beautiful','gorgeous','kiss','touch','undress','clothes off','strip','naked','body','want you','desire','tease','naughty','bed','love','cute','amazing','pretty','stunning'];flirt.forEach(w=>{if(t.includes(w))pts+=4});if(text.includes('?'))pts+=1;if(text.length>40)pts+=2;const before=heat;heat=Math.min(70,heat+pts);STAGES.forEach(st=>{if(st.at>0&&st.at<80&&before<st.at&&heat>=st.at&&!unlocked.has(st.at)){unlocked.add(st.at);setTimeout(()=>{bubble('Okay… you earned this one 😏','her');bubblePhoto(st.img)},600)}});if(heat>=70&&before<70)setTimeout(()=>{bubble('You got me hot… the rest is behind the unlock 🔒','her');document.getElementById('pay').style.display='block'},700);renderHeat()}
+function renderHeat(){const st=stageOf(heat);document.getElementById('heatfill').style.width=heat+'%';document.getElementById('heatpct').textContent=heat+'%'+(heat>=70&&!isUnlimited()?' · free cap':'');document.getElementById('heatstage').textContent=heat>=70?(hasReveal()?(heat>=80?'Explicit 🔓':'Final reveal 🔓'):'Hot — final reveal locked 🔒'):st.name;const im=document.getElementById('stageimg');im.src=heat>=70?'/mia-challenge-locked.jpg':st.img;im.className=(heat>=70&&!hasReveal())?'locked':'';localStorage.setItem('miaHeat',String(heat));localStorage.setItem('miaUnlocked',JSON.stringify([...unlocked]))}
+function scoreHeat(text){let pts=3;const t=text.toLowerCase();const flirt=['sexy','hot','beautiful','gorgeous','kiss','touch','undress','clothes off','strip','naked','body','want you','desire','tease','naughty','bed','love','cute','amazing','pretty','stunning'];flirt.forEach(w=>{if(t.includes(w))pts+=4});if(text.includes('?'))pts+=1;if(text.length>40)pts+=2;const before=heat;heat=Math.min(heatCap(),heat+pts);STAGES.forEach(st=>{if(st.at>0&&(st.at<80||isUnlimited())&&before<st.at&&heat>=st.at&&!unlocked.has(st.at)){unlocked.add(st.at);setTimeout(()=>{bubble('Okay… you earned this one 😏','her');bubblePhoto(st.img)},600)}});if(!isUnlimited()&&heat>=70&&before<70)setTimeout(()=>{bubble('You got me hot… the rest is behind the unlock 🔒','her');document.getElementById('pay').style.display='block'},700);renderHeat()}
 renderHeat();
+// --- Pay box: tiers/address come from /api/pay/config (server is source of
+// truth). Unconfigured = "opening shortly", never a placeholder address. ---
+const TIER_DESC={reveal:'Final reveal — she removes her top 🔥',story:'Her private story 📖',scene:'Full scene — reveal + story 🎬',unlimited:'Unlimited chat, all five girls — 1 year 💋'};
+const MIA_STORY="Okay… just for you. Last summer I stayed late at the beach gym after closing, lights low, skin still warm from training. I kept thinking about a man who actually sees me — not the photos, me. I imagined his hands slow on my waist, my top coming off piece by piece, his mouth on my neck while I whispered exactly what I wanted. I went home aching and touched myself thinking about being wanted like that — desired, chosen, taken care of. That's the part I don't tell anyone. Keep talking to me like this and next time… I'll tell you what happened in my dream about you. 💋";
+let payCfg=null,payTier='unlimited';
+function tierOwned(id){if(isUnlimited())return true;if(id==='reveal')return hasReveal();if(id==='story')return !!payUnlocks.story;if(id==='scene')return !!(payUnlocks.scene||(payUnlocks.reveal&&payUnlocks.story));return false}
+function buildPayBox(){
+ const body=document.getElementById('paybody');
+ if(isUnlimited()){body.innerHTML='<small>Unlimited unlocked 💋 No message limit, no heat cap — enjoy her.</small>';return}
+ if(!payCfg||!payCfg.configured){body.innerHTML='<small>Payments opening shortly — check back soon 💋</small>';return}
+ const tiers=payCfg.tiers.map(t=>`<button type="button" class="tier${t.id===payTier?' sel':''}${tierOwned(t.id)?' owned':''}" data-tier="${t.id}"><span>${TIER_DESC[t.id]||t.label}${tierOwned(t.id)?' ✓ owned':''}</span><b>$${t.priceUsd.toFixed(2)}</b></button>`).join('');
+ const selTier=payCfg.tiers.find(t=>t.id===payTier)||payCfg.tiers[payCfg.tiers.length-1];
+ body.innerHTML=`<div class="tiers">${tiers}</div>
+ <small>1. Send <b style="color:#ff8fb0">$${selTier.priceUsd.toFixed(2)} USDC</b> on the <b>Base</b> network to:</small>
+ <div class="addr" id="payaddr">${payCfg.address}</div>
+ <button type="button" class="copy" id="copyaddr">Copy address</button>
+ <small style="margin-top:8px">2. Paste your transaction hash:</small>
+ <div class="row2"><input id="txhash" placeholder="0x…" autocomplete="off" spellcheck="false"><button type="button" id="verifybtn">Unlock</button></div>
+ <small>USDC on Base network only — sending on another network or sending ETH can't be recovered. No account, no card. Unlocks stay in this browser.</small>
+ <div id="paystatus"></div>`;
+ body.querySelectorAll('.tier').forEach(b=>b.onclick=()=>{payTier=b.dataset.tier;buildPayBox()});
+ document.getElementById('copyaddr').onclick=async()=>{try{await navigator.clipboard.writeText(payCfg.address);document.getElementById('copyaddr').textContent='Copied ✓'}catch(e){const r=document.createRange();r.selectNodeContents(document.getElementById('payaddr'));const s=getSelection();s.removeAllRanges();s.addRange(r)}};
+ document.getElementById('verifybtn').onclick=verifyPayment;
+}
+async function verifyPayment(){
+ const st=document.getElementById('paystatus'),btn=document.getElementById('verifybtn');
+ const txHash=document.getElementById('txhash').value.trim();
+ if(!txHash){st.textContent='Paste your transaction hash first.';return}
+ btn.disabled=true;st.textContent='Checking the blockchain…';
+ try{
+  const r=await fetch('/api/pay/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tier:payTier,txHash,browserId})});
+  const j=await r.json();
+  if(!r.ok||!j.ok){st.textContent=j.error||'Could not verify — try again.';btn.disabled=false;return}
+  const hadStory=!!payUnlocks.story,hadReveal=hasReveal();
+  (j.unlocks||[]).forEach(u=>payUnlocks[u]=true);
+  try{localStorage.setItem('miaPayUnlocks',JSON.stringify(payUnlocks));localStorage.setItem('miaPayToken',JSON.stringify({tier:j.tier,txHash:j.txHash,at:new Date().toISOString()}))}catch(e){}
+  buildPayBox();renderHeat();
+  bubble('Unlocked 💋 Thank you… now where were we?','her');
+  if(hasReveal()&&!hadReveal)setTimeout(()=>bubblePhoto('/mia-challenge-locked.jpg'),500);
+  if(payUnlocks.story&&!hadStory)setTimeout(()=>bubble(MIA_STORY,'her'),900);
+  if(isUnlimited())setTimeout(()=>{document.getElementById('pay').style.display='none'},1200);
+ }catch(e){st.textContent='Connection hiccup — try again.';btn.disabled=false}
+}
+fetch('/api/pay/config').then(r=>r.json()).then(cfg=>{payCfg=cfg;buildPayBox()}).catch(()=>buildPayBox());
+document.getElementById('unlockbtn').onclick=()=>{const p=document.getElementById('pay');p.style.display=p.style.display==='block'?'none':'block';if(p.style.display==='block')p.scrollIntoView({behavior:'smooth',block:'nearest'})};
 ['Hey','What are you up to today?','You look amazing'].forEach(s=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>{input.value=s;document.getElementById('f').requestSubmit()};document.getElementById('starters').appendChild(b)});
 function gate(){document.getElementById('gate').style.display=age?'none':'flex'}
 document.getElementById('yes').onclick=()=>{age=true;sessionStorage.setItem('mia18','1');gate();loadGirl();input.focus()};
 gate();loadGirl();
 document.getElementById('f').onsubmit=async e=>{
  e.preventDefault();const text=input.value.trim();if(!text||!age)return;
- if(freeLeft<=0){document.getElementById('pay').style.display='block';return}
+ if(freeLeft<=0&&!isUnlimited()){document.getElementById('pay').style.display='block';return}
  input.value='';bubble(text,'me');if(sel.id==='mia')scoreHeat(text);
  const t=document.createElement('div');t.className='typing';t.textContent=sel.name+' is typing…';log.appendChild(t);log.scrollTop=log.scrollHeight;
  try{
   const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,history:history.slice(-20),ageConfirmed:true,character:sel.id,heat:heat,stage:stageOf(heat).name})});
   const j=await r.json();t.remove();
   if(!r.ok){bubble(j.error||'Something went wrong.','her');return}
-  bubble(j.reply,'her');if(j.photo)bubblePhoto(j.photo);history.push({role:'user',content:text},{role:'assistant',content:j.reply});freeLeft--;save();if(freeLeft<=0)document.getElementById('pay').style.display='block';
+  bubble(j.reply,'her');if(j.photo)bubblePhoto(j.photo);history.push({role:'user',content:text},{role:'assistant',content:j.reply});if(!isUnlimited())freeLeft--;save();if(freeLeft<=0&&!isUnlimited())document.getElementById('pay').style.display='block';
  }catch(err){t.remove();bubble('Connection hiccup — try again.','her')}
 };
 </script></body></html>
